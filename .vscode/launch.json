@@ -1,0 +1,48 @@
+{
+    "version": "0.2.0",
+    "configurations": [
+        {
+            "name": "Attach to Azure Functions Host",
+            "type": "python",
+            "request": "attach",
+            "connect": {
+                "host": "localhost",
+                "port": 5678
+            },
+            "justMyCode": false,
+            "preLaunchTask": "Start Azure Functions Host (debug)"
+        },
+        {
+            "name": "Python: Run Local Test Harness",
+            "type": "python",
+            "request": "launch",
+            "program": "${workspaceFolder}\\test_harness.py",
+            "console": "integratedTerminal",
+            "justMyCode": true,
+            "env": {
+                "PATH": "${workspaceFolder}\\.venv\\Scripts;C:\\Users\\curti\\AppData\\Local\\Programs\\Python\\Python312;${env:PATH}",
+                "PYTHONPATH": "${workspaceFolder}\\.venv\\Lib\\site-packages"
+            }
+        },
+        {
+            "name": "Attach to Azure Functions (debugpy)",
+            "type": "python",
+            "request": "attach",
+            "connect": {
+                "host": "localhost",
+                "port": 5678
+            },
+            "justMyCode": false
+        },
+        {
+            "name": "Foundry Agent Inspector",
+            "type": "python",
+            "request": "attach",
+            "connect": {
+                "host": "localhost",
+                "port": 5679
+            },
+            "justMyCode": false
+        }
+    ]
+}

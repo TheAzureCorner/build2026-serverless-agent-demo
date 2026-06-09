@@ -1,0 +1,55 @@
+name: JIT Access Demo
+
+on:
+  workflow_dispatch:
+    inputs:
+      requester:
+        description: Requesting user principal name
+        required: true
+        type: string
+      resourceScope:
+        description: Azure resource scope targeted by the JIT request
+        required: true
+        type: string
+      requestedHours:
+        description: Approved JIT access duration in hours
+        required: true
+        type: string
+      approvalTicket:
+        description: Manager approval or incident ticket
+        required: true
+        type: string
+      incidentId:
+        description: Incident identifier
+        required: false
+        type: string
+      justification:
+        description: Business reason for the request
+        required: false
+        type: string
+
+jobs:
+  record-jit-request:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Print request summary
+        run: |
+          echo "JIT request received"
+          echo "Requester: ${{ inputs.requester }}"
+          echo "Resource scope: ${{ inputs.resourceScope }}"
+          echo "Requested hours: ${{ inputs.requestedHours }}"
+          echo "Approval ticket: ${{ inputs.approvalTicket }}"
+          echo "Incident ID: ${{ inputs.incidentId }}"
+          echo "Justification: ${{ inputs.justification }}"
+
+      - name: Write demo summary
+        run: |
+          cat <<'EOF' >> "$GITHUB_STEP_SUMMARY"
+          ## JIT Access Demo Request
+
+          - Requester: ${{ inputs.requester }}
+          - Resource Scope: ${{ inputs.resourceScope }}
+          - Requested Hours: ${{ inputs.requestedHours }}
+          - Approval Ticket: ${{ inputs.approvalTicket }}
+          - Incident ID: ${{ inputs.incidentId }}
+          EOF
