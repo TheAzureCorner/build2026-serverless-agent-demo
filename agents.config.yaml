@@ -5,9 +5,5 @@ agents:
     definition: ./jit-admin.agent.md
     runtime: azure-functions
     entrypoint: ./function_app.py
-model:
-  provider: azure-openai
-  endpoint: ${AZURE_OPENAI_ENDPOINT}
-  deployment: ${AZURE_OPENAI_CHAT_DEPLOYMENT}
 tools:
   - github_workflow_dispatch
