@@ -1,5 +1,8 @@
 name: JIT Access Demo
 
+run-name: >-
+    JIT | ${{ inputs.requester }} | ${{ inputs.approvalTicket }}
+
 on:
     workflow_dispatch:
         inputs:
@@ -31,6 +34,8 @@ on:
 jobs:
     record-jit-request:
         runs-on: ubuntu-latest
+        permissions:
+            contents: read
         steps:
             - name: Print request summary
               run: |
@@ -53,3 +58,25 @@ jobs:
                   - Approval Ticket: ${{ inputs.approvalTicket }}
                   - Incident ID: ${{ inputs.incidentId }}
                   EOF
+
+                        - name: Build run artifact payload
+                            run: |
+                                    cat <<EOF > jit-request.json
+                                    {
+                                        "requester": "${{ inputs.requester }}",
+                                        "resourceScope": "${{ inputs.resourceScope }}",
+                                        "requestedHours": "${{ inputs.requestedHours }}",
+                                        "approvalTicket": "${{ inputs.approvalTicket }}",
+                                        "incidentId": "${{ inputs.incidentId }}",
+                                        "justification": "${{ inputs.justification }}",
+                                        "triggeredAtUtc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
+                                        "workflow": "${{ github.workflow }}",
+                                        "runId": "${{ github.run_id }}"
+                                    }
+                                    EOF
+
+                        - name: Upload JIT request artifact
+                            uses: actions/upload-artifact@v4
+                            with:
+                                    name: jit-request-${{ github.run_id }}
+                                    path: jit-request.json
