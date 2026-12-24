@@ -1,0 +1,10 @@
+sequenceDiagram
+    autonumber
+    participant GH as GitHub Actions
+    participant Entra as Microsoft Entra ID
+    participant Azure
+
+    GH->>Entra: Signed token for repo X, branch main
+    Entra->>Entra: Matches a federated credential?
+    Entra-->>GH: Short-lived Azure access token
+    GH->>Azure: terraform apply, then deploy the agent

@@ -17,18 +17,7 @@ This guide walks through [.github/workflows/deploy.yml](../.github/workflows/dep
 
 How GitHub signs in to Azure without a password:
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant GH as GitHub Actions
-    participant Entra as Microsoft Entra ID
-    participant Azure
-
-    GH->>Entra: Signed token for repo X, branch main
-    Entra->>Entra: Matches a federated credential?
-    Entra-->>GH: Short-lived Azure access token
-    GH->>Azure: terraform apply, then deploy the agent
-```
+![OIDC sign-in: GitHub Actions swaps its signed token for a short-lived Azure token via Microsoft Entra ID](images/oidc-sign-in.png)
 
 No password or client secret exists anywhere. The token lasts minutes, and only works from the places you trusted in [setup](setup.md).
 

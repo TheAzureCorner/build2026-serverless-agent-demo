@@ -1,0 +1,27 @@
+flowchart LR
+    user(["You, curl or<br/>the chat UI"])
+    ghwf(["GitHub Actions<br/>jit-access.yml"])
+
+    subgraph rg ["rg-jitagent-demo in UK South"]
+        app["Function App<br/>Flex Consumption<br/>Python 3.13"]
+        mi["Managed identity"]
+        aoai["Azure OpenAI<br/>gpt-5.4-mini"]
+        stg["Storage<br/>keys disabled"]
+        vault["Key Vault<br/>github-token"]
+        mon["App Insights and<br/>Log Analytics"]
+    end
+
+    user -->|"function key"| app
+    app --- mi
+    mi -->|"OpenAI User"| aoai
+    mi -->|"Blob, Queue, Table"| stg
+    mi -->|"Metrics Publisher"| mon
+    app -->|"Secrets User"| vault
+    app -->|"approved only"| ghwf
+
+    classDef ci fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef cd fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef gate fill:#fef9c3,stroke:#ca8a04,color:#713f12
+    class app,aoai cd
+    class mi,vault gate
+    class ghwf ci

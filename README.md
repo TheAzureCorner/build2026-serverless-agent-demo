@@ -24,35 +24,7 @@ You'll deploy a just-in-time (JIT) access agent to Azure Functions and watch it 
 
 ## 🏗️ What gets deployed
 
-```mermaid
-flowchart LR
-    user(["You, curl or<br/>the chat UI"])
-    ghwf(["GitHub Actions<br/>jit-access.yml"])
-
-    subgraph rg ["rg-jitagent-demo in UK South"]
-        app["Function App<br/>Flex Consumption<br/>Python 3.13"]
-        mi["Managed identity"]
-        aoai["Azure OpenAI<br/>gpt-5.4-mini"]
-        stg["Storage<br/>keys disabled"]
-        vault["Key Vault<br/>github-token"]
-        mon["App Insights and<br/>Log Analytics"]
-    end
-
-    user -->|"function key"| app
-    app --- mi
-    mi -->|"OpenAI User"| aoai
-    mi -->|"Blob, Queue, Table"| stg
-    mi -->|"Metrics Publisher"| mon
-    app -->|"Secrets User"| vault
-    app -->|"approved only"| ghwf
-
-    classDef ci fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-    classDef cd fill:#dcfce7,stroke:#16a34a,color:#14532d
-    classDef gate fill:#fef9c3,stroke:#ca8a04,color:#713f12
-    class app,aoai cd
-    class mi,vault gate
-    class ghwf ci
-```
+![Architecture: the Function App and its managed identity reach Azure OpenAI, storage, Key Vault and App Insights, and dispatch the GitHub workflow only on approval](docs/images/architecture.png)
 
 The Function App runs the agent and scales to zero when idle. **No API keys or storage keys exist**: Azure OpenAI, storage and Application Insights all have local auth switched off, and the app signs in with its managed identity. The only secret - a GitHub token - lives in Key Vault, and you put it there yourself, so it never touches Terraform state or this repo.
 
@@ -60,20 +32,7 @@ The Function App runs the agent and scales to zero when idle. **No API keys or s
 
 ## 🔄 How the pipeline works
 
-```mermaid
-flowchart LR
-    A["Pull<br/>request"] --> B["CI:<br/>check + plan"]
-    B --> C["Merge<br/>to main"]
-    C --> D{"Approve?"}
-    D -->|"Yes"| E["CD: apply and<br/>deploy agent"]
-
-    classDef ci fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
-    classDef cd fill:#dcfce7,stroke:#16a34a,color:#14532d
-    classDef gate fill:#fef9c3,stroke:#ca8a04,color:#713f12
-    class B ci
-    class E cd
-    class D gate
-```
+![Pipeline: pull request runs CI, merge to main, approval gate, then CD applies and deploys the agent](docs/images/pipeline-flow.png)
 
 - Pull requests **never** deploy - they only show what *would* change.
 - On `main`, the pipeline pauses for your approval, applies the exact plan you saw, then ships [src/](src/) to the Function App.
@@ -312,7 +271,8 @@ The Python version runs the same way from `before/` with `func start` (add `"LOC
 ├── docs/
 │   ├── setup.md                  what the setup script does
 │   ├── pipeline.md               the pipeline, line by line
-│   └── before-and-after.md       Python vs agent.md, side by side
+│   ├── before-and-after.md       Python vs agent.md, side by side
+│   └── images/                   diagrams (.png, plus editable .mmd source)
 ├── scripts/
 │   └── bootstrap.ps1             one-off Azure + GitHub setup
 ├── src/                          the agent - this is what gets deployed

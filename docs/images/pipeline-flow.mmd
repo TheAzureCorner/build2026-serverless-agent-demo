@@ -1,0 +1,12 @@
+flowchart LR
+    A["Pull<br/>request"] --> B["CI:<br/>check + plan"]
+    B --> C["Merge<br/>to main"]
+    C --> D{"Approve?"}
+    D -->|"Yes"| E["CD: apply and<br/>deploy agent"]
+
+    classDef ci fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
+    classDef cd fill:#dcfce7,stroke:#16a34a,color:#14532d
+    classDef gate fill:#fef9c3,stroke:#ca8a04,color:#713f12
+    class B ci
+    class E cd
+    class D gate
