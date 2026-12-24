@@ -1,0 +1,6 @@
+model: $AZURE_OPENAI_DEPLOYMENT
+timeout: 300
+
+# The only outbound action the agent may take is the github_workflow_dispatch tool.
+system_tools:
+  web_request: false

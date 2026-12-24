@@ -31,52 +31,59 @@ on:
                 required: false
                 type: string
 
+permissions:
+    contents: read
+
 jobs:
     record-jit-request:
         runs-on: ubuntu-latest
-        permissions:
-            contents: read
+        # Inputs come from an AI agent, so they reach the shell as env vars, never as inline ${{ }} script text.
+        env:
+            REQUESTER: ${{ inputs.requester }}
+            RESOURCE_SCOPE: ${{ inputs.resourceScope }}
+            REQUESTED_HOURS: ${{ inputs.requestedHours }}
+            APPROVAL_TICKET: ${{ inputs.approvalTicket }}
+            INCIDENT_ID: ${{ inputs.incidentId }}
+            JUSTIFICATION: ${{ inputs.justification }}
         steps:
             - name: Print request summary
               run: |
                   echo "JIT request received"
-                  echo "Requester: ${{ inputs.requester }}"
-                  echo "Resource scope: ${{ inputs.resourceScope }}"
-                  echo "Requested hours: ${{ inputs.requestedHours }}"
-                  echo "Approval ticket: ${{ inputs.approvalTicket }}"
-                  echo "Incident ID: ${{ inputs.incidentId }}"
-                  echo "Justification: ${{ inputs.justification }}"
+                  printf 'Requester: %s\n' "$REQUESTER"
+                  printf 'Resource scope: %s\n' "$RESOURCE_SCOPE"
+                  printf 'Requested hours: %s\n' "$REQUESTED_HOURS"
+                  printf 'Approval ticket: %s\n' "$APPROVAL_TICKET"
+                  printf 'Incident ID: %s\n' "$INCIDENT_ID"
+                  printf 'Justification: %s\n' "$JUSTIFICATION"
 
             - name: Write demo summary
               run: |
-                  cat <<'EOF' >> "$GITHUB_STEP_SUMMARY"
-                  ## JIT Access Demo Request
-
-                  - Requester: ${{ inputs.requester }}
-                  - Resource Scope: ${{ inputs.resourceScope }}
-                  - Requested Hours: ${{ inputs.requestedHours }}
-                  - Approval Ticket: ${{ inputs.approvalTicket }}
-                  - Incident ID: ${{ inputs.incidentId }}
-                  EOF
+                  {
+                    echo "## JIT Access Demo Request"
+                    echo
+                    printf -- '- Requester: %s\n' "$REQUESTER"
+                    printf -- '- Resource Scope: %s\n' "$RESOURCE_SCOPE"
+                    printf -- '- Requested Hours: %s\n' "$REQUESTED_HOURS"
+                    printf -- '- Approval Ticket: %s\n' "$APPROVAL_TICKET"
+                    printf -- '- Incident ID: %s\n' "$INCIDENT_ID"
+                  } >> "$GITHUB_STEP_SUMMARY"
 
             - name: Build run artifact payload
               run: |
-                  cat <<EOF > jit-request.json
-                  {
-                    "requester": "${{ inputs.requester }}",
-                    "resourceScope": "${{ inputs.resourceScope }}",
-                    "requestedHours": "${{ inputs.requestedHours }}",
-                    "approvalTicket": "${{ inputs.approvalTicket }}",
-                    "incidentId": "${{ inputs.incidentId }}",
-                    "justification": "${{ inputs.justification }}",
-                    "triggeredAtUtc": "$(date -u +%Y-%m-%dT%H:%M:%SZ)",
-                    "workflow": "${{ github.workflow }}",
-                    "runId": "${{ github.run_id }}"
-                  }
-                  EOF
+                  jq -n \
+                    --arg requester "$REQUESTER" \
+                    --arg resourceScope "$RESOURCE_SCOPE" \
+                    --arg requestedHours "$REQUESTED_HOURS" \
+                    --arg approvalTicket "$APPROVAL_TICKET" \
+                    --arg incidentId "$INCIDENT_ID" \
+                    --arg justification "$JUSTIFICATION" \
+                    --arg triggeredAtUtc "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                    --arg workflow "$GITHUB_WORKFLOW" \
+                    --arg runId "$GITHUB_RUN_ID" \
+                    '$ARGS.named' > jit-request.json
 
             - name: Upload JIT request artifact
-              uses: actions/upload-artifact@v4
+              uses: actions/upload-artifact@v7
               with:
                   name: jit-request-${{ github.run_id }}
                   path: jit-request.json

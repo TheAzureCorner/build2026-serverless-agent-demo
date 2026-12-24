@@ -1,0 +1,165 @@
+# =============================================================================
+# 🚀 Serverless Agent CI/CD
+#
+#   🔍 CI - every pull request and push to main: format, validate, lint, plan
+#   🚀 CD - main only: waits for your approval, applies the plan, then
+#          deploys src/ (the agent.md app) to the Function App
+#
+# GitHub signs in to Azure with OpenID Connect, so no passwords for Azure are
+# stored anywhere. Walkthrough of every block: docs/pipeline.md
+# =============================================================================
+name: 🚀 Serverless Agent CI/CD
+
+on:
+    pull_request:
+        branches: [main]
+        paths: ["terraform/**", "src/**", ".github/workflows/deploy.yml"]
+    push:
+        branches: [main]
+        paths: ["terraform/**", "src/**", ".github/workflows/deploy.yml"]
+    workflow_dispatch:
+        inputs:
+            destroy:
+                description: "💣 Destroy all lab resources"
+                type: boolean
+                default: false
+
+permissions:
+    contents: read # read the code
+    id-token: write # sign in to Azure with OIDC
+
+env:
+    TF_VERSION: "1.17.3"
+    TF_INPUT: false
+    ARM_USE_OIDC: true
+    ARM_CLIENT_ID: ${{ vars.AZURE_CLIENT_ID }}
+    ARM_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+    ARM_SUBSCRIPTION_ID: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+    TF_VAR_github_owner: ${{ github.repository_owner }}
+    TF_VAR_github_repo: ${{ github.event.repository.name }}
+    TF_VAR_live_github_dispatch: ${{ vars.LIVE_GITHUB_DISPATCH || 'false' }}
+    TF_VAR_operator_object_id: ${{ vars.OPERATOR_OBJECT_ID }}
+
+defaults:
+    run:
+        working-directory: terraform
+
+jobs:
+    # ---------------------------------------------------------------------------
+    # 🔍 CI - is the change valid, and what would it do?
+    # ---------------------------------------------------------------------------
+    plan:
+        name: 🔍 CI - Check & Plan
+        runs-on: ubuntu-latest
+        steps:
+            - name: 📥 Checkout
+              uses: actions/checkout@v7
+
+            - name: 🔧 Set up Terraform
+              uses: hashicorp/setup-terraform@v4
+              with:
+                  terraform_version: ${{ env.TF_VERSION }}
+                  terraform_wrapper: false
+
+            - name: 🔧 Set up TFLint
+              uses: terraform-linters/setup-tflint@v6
+              with:
+                  tflint_version: v0.66.0
+
+            - name: 🎨 Check formatting
+              run: terraform fmt -check -recursive -diff
+
+            - name: 🏗️ Init
+              run: terraform init
+
+            - name: ✅ Validate
+              run: terraform validate
+
+            - name: 🧹 Lint
+              env:
+                  GITHUB_TOKEN: ${{ github.token }} # avoids rate limits when TFLint downloads plugins
+              run: tflint --init && tflint
+
+            - name: 📋 Plan
+              if: ${{ !inputs.destroy }}
+              run: terraform plan -out=tfplan
+
+            - name: 💣 Plan destroy
+              if: ${{ inputs.destroy }}
+              run: terraform plan -destroy -out=tfplan
+
+            - name: 📝 Show plan in summary
+              run: |
+                  echo '## 📋 Terraform plan' >> "$GITHUB_STEP_SUMMARY"
+                  echo '```' >> "$GITHUB_STEP_SUMMARY"
+                  terraform show -no-color tfplan >> "$GITHUB_STEP_SUMMARY"
+                  echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+            # No secrets go into this plan (the GitHub token lives in Key Vault), so CD can apply exactly what you reviewed.
+            - name: 📦 Save plan
+              if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+              uses: actions/upload-artifact@v7
+              with:
+                  name: tfplan
+                  path: terraform/tfplan
+                  retention-days: 1
+
+    # ---------------------------------------------------------------------------
+    # 🚀 CD - make the change, but only after someone approves it
+    # ---------------------------------------------------------------------------
+    apply:
+        name: 🚀 CD - Deploy
+        needs: plan
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        runs-on: ubuntu-latest
+        environment: production # ⏸️ pauses here until a reviewer approves
+        concurrency: production # one deployment at a time
+        steps:
+            - name: 📥 Checkout
+              uses: actions/checkout@v7
+
+            - name: 🔧 Set up Terraform
+              uses: hashicorp/setup-terraform@v4
+              with:
+                  terraform_version: ${{ env.TF_VERSION }}
+                  terraform_wrapper: false
+
+            - name: 🏗️ Init
+              run: terraform init
+
+            - name: 📥 Download plan
+              uses: actions/download-artifact@v8
+              with:
+                  name: tfplan
+                  path: terraform
+
+            - name: 🚀 Apply
+              run: terraform apply tfplan
+
+            - name: 📊 Show outputs
+              if: ${{ !inputs.destroy }}
+              id: outputs
+              run: |
+                  echo "function_app_name=$(terraform output -raw function_app_name)" >> "$GITHUB_OUTPUT"
+                  echo '## 🎉 Deployed!' >> "$GITHUB_STEP_SUMMARY"
+                  echo '```' >> "$GITHUB_STEP_SUMMARY"
+                  terraform output >> "$GITHUB_STEP_SUMMARY"
+                  echo '```' >> "$GITHUB_STEP_SUMMARY"
+
+            - name: 🔑 Sign in to Azure
+              if: ${{ !inputs.destroy }}
+              uses: azure/login@v3
+              with:
+                  client-id: ${{ vars.AZURE_CLIENT_ID }}
+                  tenant-id: ${{ vars.AZURE_TENANT_ID }}
+                  subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+            # Flex Consumption installs requirements.txt in Azure, so we ship only the markdown, config and tools.
+            - name: 🤖 Deploy the agent
+              if: ${{ !inputs.destroy }}
+              uses: Azure/functions-action@v1
+              with:
+                  app-name: ${{ steps.outputs.outputs.function_app_name }}
+                  package: src
+                  remote-build: true
+                  respect-funcignore: true

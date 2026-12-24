@@ -1,0 +1,2 @@
+azurefunctions-agents-runtime==0.1.0b19
+requests>=2.32.3

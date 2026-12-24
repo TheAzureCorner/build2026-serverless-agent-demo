@@ -1,9 +1,0 @@
-version: 1
-defaultAgent: jit-admin
-agents:
-  jit-admin:
-    definition: ./jit-admin.agent.md
-    runtime: azure-functions
-    entrypoint: ./function_app.py
-tools:
-  - github_workflow_dispatch

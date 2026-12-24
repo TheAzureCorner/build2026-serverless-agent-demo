@@ -4,6 +4,8 @@ import base64
 import json
 import logging
 import os
+import re
+import uuid
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -18,6 +20,11 @@ logger = logging.getLogger(__name__)
 
 DEFAULT_AGENT_FILE = Path(__file__).with_name("jit-admin.agent.md")
 DEFAULT_MAX_JIT_HOURS = int(os.getenv("MAX_JIT_HOURS", "2"))
+DEFAULT_EXECUTION_MODE = os.getenv("AGENT_TOOL_EXECUTION_MODE", "direct").strip().lower()
+DEFAULT_DEMO_RESOURCE_SCOPE = os.getenv(
+    "DEFAULT_DEMO_RESOURCE_SCOPE",
+    "/subscriptions/d8ea671f-b393-4eeb-9c2f-ff97da685f0b/resourceGroups/demo-rg/providers/Microsoft.Web/sites/demo-app",
+).strip()
 DEFAULT_ALLOWED_PREFIXES = tuple(
     prefix.strip() for prefix in os.getenv("ALLOWED_RESOURCE_PREFIXES", "/subscriptions/").split(",") if prefix.strip()
 )
@@ -47,9 +54,11 @@ class AgentManifest:
 
 @dataclass
 class AgentResponse:
+    correlation_id: str
     decision: str
     summary: str
     next_step: str
+    execution_mode: str
     requested_hours: int
     max_hours: int
     resource_scope: str
@@ -63,8 +72,26 @@ class AgentResponse:
         return json.dumps(asdict(self), indent=2)
 
 
+@dataclass
+class PolicyEvaluation:
+    checks: list[dict[str, Any]]
+    failed_checks: list[dict[str, Any]]
+
+    @property
+    def passed(self) -> bool:
+        return not self.failed_checks
+
+
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def normalize_execution_mode() -> str:
+    mode = (os.getenv("AGENT_TOOL_EXECUTION_MODE") or DEFAULT_EXECUTION_MODE or "direct").strip().lower()
+    if mode not in {"mock", "direct", "mcp"}:
+        logger.warning("Unsupported AGENT_TOOL_EXECUTION_MODE '%s'; defaulting to direct.", mode)
+        return "direct"
+    return mode
 
 
 def extract_bearer_token(authorization_header: str | None) -> str:
@@ -202,6 +229,62 @@ def normalize_request(body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _extract_first_match(text: str, pattern: str) -> str | None:
+    match = re.search(pattern, text, flags=re.IGNORECASE)
+    if not match:
+        return None
+    return match.group(1).strip()
+
+
+def _contains_negative_phrase(text: str, phrase: str) -> bool:
+    return f"not {phrase}" in text or f"no {phrase}" in text or f"without {phrase}" in text
+
+
+def _infer_boolean(text: str, phrase: str) -> bool | None:
+    if _contains_negative_phrase(text, phrase):
+        return False
+    if phrase in text:
+        return True
+    return None
+
+
+def normalize_prompt_request(prompt: str) -> dict[str, Any]:
+    cleaned = " ".join(prompt.strip().split())
+    lowered = cleaned.lower()
+
+    resource_scope = _extract_first_match(cleaned, r"(/subscriptions/[^\s,;]+)") or DEFAULT_DEMO_RESOURCE_SCOPE
+
+    hours_text = _extract_first_match(lowered, r"(\d+)\s*(?:hour|hours|hr|hrs)")
+    requested_hours = int(hours_text) if hours_text else DEFAULT_MAX_JIT_HOURS
+
+    approval_ticket = _extract_first_match(cleaned, r"\b(INC-[A-Za-z0-9-]+)\b")
+    incident_id = _extract_first_match(cleaned, r"\b(INC-[A-Za-z0-9-]+)\b")
+
+    on_call = _infer_boolean(lowered, "on-call")
+    if on_call is None:
+        on_call = _infer_boolean(lowered, "on call")
+    if on_call is None:
+        on_call = False
+
+    manager_approved = (
+        _infer_boolean(lowered, "manager approved")
+        if _infer_boolean(lowered, "manager approved") is not None
+        else _infer_boolean(lowered, "approved by manager")
+    )
+    if manager_approved is None:
+        manager_approved = False
+
+    return {
+        "resourceScope": resource_scope,
+        "requestedHours": requested_hours,
+        "justification": cleaned,
+        "managerApproved": manager_approved,
+        "approvalTicket": approval_ticket or "",
+        "onCall": on_call,
+        "incidentId": incident_id or "",
+    }
+
+
 def check_policy(payload: dict[str, Any]) -> list[dict[str, Any]]:
     checks = [
         {
@@ -233,7 +316,13 @@ def check_policy(payload: dict[str, Any]) -> list[dict[str, Any]]:
     return checks
 
 
-def dispatch_github_workflow(payload: dict[str, Any], identity: RequestIdentity) -> dict[str, Any]:
+def evaluate_policy(payload: dict[str, Any]) -> PolicyEvaluation:
+    checks = check_policy(payload)
+    failed_checks = [check for check in checks if not check["passed"]]
+    return PolicyEvaluation(checks=checks, failed_checks=failed_checks)
+
+
+def dispatch_github_workflow_direct(payload: dict[str, Any], identity: RequestIdentity) -> dict[str, Any]:
     if os.getenv("LOCAL_MOCK_GITHUB", "true").lower() == "true":
         return {
             "mode": "mock",
@@ -293,27 +382,75 @@ def dispatch_github_workflow(payload: dict[str, Any], identity: RequestIdentity)
     }
 
 
-def evaluate_jit_access_request(body: dict[str, Any], headers: dict[str, str]) -> AgentResponse:
+def dispatch_github_workflow_mcp(payload: dict[str, Any], identity: RequestIdentity) -> dict[str, Any]:
+    # Placeholder for a true MCP client call once endpoint wiring is added.
+    raise ValueError(
+        "MCP execution mode is configured, but MCP dispatch wiring is not implemented yet. "
+        "Use AGENT_TOOL_EXECUTION_MODE=direct or mock for now."
+    )
+
+
+def dispatch_github_workflow(payload: dict[str, Any], identity: RequestIdentity, execution_mode: str) -> dict[str, Any]:
+    if execution_mode == "mock":
+        return {
+            "mode": "mock",
+            "status": "simulated",
+            "workflow": os.getenv("GITHUB_WORKFLOW_ID", "jit-access.yml"),
+            "repository": f"{os.getenv('GITHUB_OWNER', 'demo-org')}/{os.getenv('GITHUB_REPO', 'jit-demo')}",
+            "ref": os.getenv("GITHUB_REF", "main"),
+            "inputs": {
+                "requester": identity.upn,
+                "resourceScope": payload["resource_scope"],
+                "requestedHours": payload["requested_hours"],
+                "approvalTicket": payload["approval_ticket"],
+                "incidentId": payload["incident_id"],
+            },
+            "timestamp": now_iso(),
+        }
+    if execution_mode == "mcp":
+        return dispatch_github_workflow_mcp(payload, identity)
+    return dispatch_github_workflow_direct(payload, identity)
+
+
+def evaluate_jit_access_request(body: dict[str, Any], headers: dict[str, str], correlation_id: str | None = None) -> AgentResponse:
     if not isinstance(body, dict):
         raise ValueError("Request body must be a JSON object.")
 
+    correlation_id = correlation_id or str(uuid.uuid4())
+    execution_mode = normalize_execution_mode()
     identity = build_request_identity(headers)
     payload = normalize_request(body)
-    checks = check_policy(payload)
-    denied_checks = [check for check in checks if not check["passed"]]
+    policy = evaluate_policy(payload)
 
-    if denied_checks:
+    logger.info(
+        "event=request_received correlation_id=%s requester=%s resource_scope=%s requested_hours=%s",
+        correlation_id,
+        identity.upn,
+        payload["resource_scope"],
+        payload["requested_hours"],
+    )
+    logger.info(
+        "event=policy_evaluated correlation_id=%s passed=%s failed_checks=%s",
+        correlation_id,
+        policy.passed,
+        [check["check"] for check in policy.failed_checks],
+    )
+
+    if not policy.passed:
+        logger.info("event=tool_dispatch_blocked correlation_id=%s reason=policy_failed", correlation_id)
         return AgentResponse(
+            correlation_id=correlation_id,
             decision="deny",
             summary="The serverless agent denied the JIT access request.",
             next_step="Fix the failed guardrails and resubmit the request.",
+            execution_mode=execution_mode,
             requested_hours=payload["requested_hours"],
             max_hours=DEFAULT_MAX_JIT_HOURS,
             resource_scope=payload["resource_scope"],
             approval_ticket=payload["approval_ticket"],
             identity=asdict(identity),
             github_dispatch={"mode": "none", "status": "not_attempted"},
-            policy_checks=checks,
+            policy_checks=policy.checks,
             demo_story={
                 "hosting": "Azure Functions",
                 "identity_boundary": "Request evaluated in user context before any tool call.",
@@ -321,21 +458,37 @@ def evaluate_jit_access_request(body: dict[str, Any], headers: dict[str, str]) -
             },
         )
 
-    github_dispatch = dispatch_github_workflow(payload, identity)
+    logger.info("event=tool_dispatch_attempted correlation_id=%s mode=%s", correlation_id, execution_mode)
+    github_dispatch = dispatch_github_workflow(payload, identity, execution_mode)
+    logger.info(
+        "event=tool_dispatch_succeeded correlation_id=%s dispatch_mode=%s dispatch_status=%s",
+        correlation_id,
+        github_dispatch.get("mode"),
+        github_dispatch.get("status"),
+    )
     return AgentResponse(
+        correlation_id=correlation_id,
         decision="approve",
         summary="The serverless agent approved the request and dispatched the GitHub workflow.",
         next_step="Show the GitHub workflow run and the Function App AI tab to close the demo.",
+        execution_mode=execution_mode,
         requested_hours=payload["requested_hours"],
         max_hours=DEFAULT_MAX_JIT_HOURS,
         resource_scope=payload["resource_scope"],
         approval_ticket=payload["approval_ticket"],
         identity=asdict(identity),
         github_dispatch=github_dispatch,
-        policy_checks=checks,
+        policy_checks=policy.checks,
         demo_story={
             "hosting": "Azure Functions",
             "identity_boundary": "User context is evaluated before invoking the external workflow.",
             "takeaway": "The demo shows a minimal-privilege serverless agent with explicit approval boundaries.",
         },
     )
+
+
+def evaluate_jit_access_prompt(prompt: str, headers: dict[str, str], correlation_id: str | None = None) -> AgentResponse:
+    if not isinstance(prompt, str) or not prompt.strip():
+        raise ValueError("The 'prompt' field must be a non-empty string.")
+    body = normalize_prompt_request(prompt)
+    return evaluate_jit_access_request(body, headers, correlation_id=correlation_id)
