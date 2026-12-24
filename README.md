@@ -26,30 +26,32 @@ You'll deploy a just-in-time (JIT) access agent to Azure Functions and watch it 
 
 ```mermaid
 flowchart LR
-    caller(["You / curl /<br/>chat UI"]) -->|function key| func
+    user(["You, curl or<br/>the chat UI"])
+    ghwf(["GitHub Actions<br/>jit-access.yml"])
 
-    subgraph rg["rg-jitagent-demo (UK South)"]
-        func["Function App<br/>Flex Consumption<br/>Python 3.13"]
-        id["Managed identity"]
-        oai["Azure OpenAI<br/>gpt-5.4-mini"]
-        st["Storage<br/>(keys disabled)"]
-        kv["Key Vault<br/>github-token"]
-        appi["App Insights +<br/>Log Analytics"]
+    subgraph rg ["rg-jitagent-demo in UK South"]
+        app["Function App<br/>Flex Consumption<br/>Python 3.13"]
+        mi["Managed identity"]
+        aoai["Azure OpenAI<br/>gpt-5.4-mini"]
+        stg["Storage<br/>keys disabled"]
+        vault["Key Vault<br/>github-token"]
+        mon["App Insights and<br/>Log Analytics"]
     end
 
-    func --- id
-    id -->|OpenAI User| oai
-    id -->|Blob/Queue/Table| st
-    func -->|Secrets User| kv
-    id -->|Metrics Publisher| appi
-    func -->|approved only| gh(["GitHub Actions<br/>jit-access.yml"])
+    user -->|"function key"| app
+    app --- mi
+    mi -->|"OpenAI User"| aoai
+    mi -->|"Blob, Queue, Table"| stg
+    mi -->|"Metrics Publisher"| mon
+    app -->|"Secrets User"| vault
+    app -->|"approved only"| ghwf
 
     classDef ci fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
     classDef cd fill:#dcfce7,stroke:#16a34a,color:#14532d
     classDef gate fill:#fef9c3,stroke:#ca8a04,color:#713f12
-    class func,oai cd
-    class id,kv gate
-    class gh ci
+    class app,aoai cd
+    class mi,vault gate
+    class ghwf ci
 ```
 
 The Function App runs the agent and scales to zero when idle. **No API keys or storage keys exist**: Azure OpenAI, storage and Application Insights all have local auth switched off, and the app signs in with its managed identity. The only secret - a GitHub token - lives in Key Vault, and you put it there yourself, so it never touches Terraform state or this repo.
@@ -63,7 +65,7 @@ flowchart LR
     A["Pull<br/>request"] --> B["CI:<br/>check + plan"]
     B --> C["Merge<br/>to main"]
     C --> D{"Approve?"}
-    D -->|Yes| E["CD: apply +<br/>deploy agent"]
+    D -->|"Yes"| E["CD: apply and<br/>deploy agent"]
 
     classDef ci fill:#dbeafe,stroke:#2563eb,color:#1e3a8a
     classDef cd fill:#dcfce7,stroke:#16a34a,color:#14532d

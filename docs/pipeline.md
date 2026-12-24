@@ -27,7 +27,7 @@ sequenceDiagram
     GH->>Entra: Signed token for repo X, branch main
     Entra->>Entra: Matches a federated credential?
     Entra-->>GH: Short-lived Azure access token
-    GH->>Azure: terraform apply, then deploy src/
+    GH->>Azure: terraform apply, then deploy the agent
 ```
 
 No password or client secret exists anywhere. The token lasts minutes, and only works from the places you trusted in [setup](setup.md).
